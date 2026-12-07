@@ -27,6 +27,7 @@
     "typescript": "^5.9.2"
   },
   "dependencies": {
+    "@token-vault/sdk": "file:vendor/token-vault-sdk-0.1.0.tgz",
     "discord.js": "^14.24.2",
     "dotenv": "^17.2.3",
     "ioredis": "^5.10.0"
