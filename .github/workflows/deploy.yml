@@ -41,5 +41,6 @@ jobs:
               --name histoire \
               --restart unless-stopped \
               --network shared \
+              -v histoire-vault:/app/.token-vault \
               histoire
           "

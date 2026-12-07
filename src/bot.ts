@@ -7,9 +7,9 @@ import {
   SlashCommandBuilder,
   TextChannel,
 } from 'discord.js';
-import { StoryEngine } from '../engine';
-import { StoryStorage } from '../storage';
-import { Messenger, StoryEmbed } from '../types';
+import { StoryEngine } from './engine';
+import { StoryStorage } from './storage';
+import { Messenger, StoryEmbed } from './types';
 
 const COMMANDS = [
   new SlashCommandBuilder()
@@ -70,10 +70,19 @@ class GatewayMessenger implements Messenger {
   }
 }
 
-export async function runGatewayMode(token: string, storage: StoryStorage): Promise<void> {
-  const client = new Client({
+export function createClient(): Client {
+  return new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   });
+}
+
+export interface RunOptions {
+  label: string;
+  guildCommands: boolean;
+  login: () => Promise<unknown>;
+}
+
+export async function runBot(client: Client, storage: StoryStorage, options: RunOptions): Promise<void> {
   const engine = new StoryEngine(storage, new GatewayMessenger(client));
   let isReady = false;
 
@@ -106,9 +115,13 @@ export async function runGatewayMode(token: string, storage: StoryStorage): Prom
   client.once('clientReady', async () => {
     await engine.load();
     isReady = true;
-    console.log(`✅ Bot connecté en tant que ${client.user?.tag} (mode token)`);
+    console.log(`✅ Bot connecté en tant que ${client.user?.tag} (${options.label})`);
     try {
-      await client.application?.commands.set(COMMANDS);
+      if (options.guildCommands) {
+        for (const guild of client.guilds.cache.values()) await guild.commands.set(COMMANDS);
+      } else {
+        await client.application?.commands.set(COMMANDS);
+      }
       console.log('✅ Commandes enregistrées');
     } catch (error) {
       console.error("❌ Erreur lors de l'enregistrement des commandes:", error);
@@ -148,7 +161,7 @@ export async function runGatewayMode(token: string, storage: StoryStorage): Prom
   process.once('SIGTERM', shutdown);
 
   try {
-    await client.login(token);
+    await options.login();
   } catch (error) {
     console.error('❌ Erreur de connexion:', error);
     process.exit(1);

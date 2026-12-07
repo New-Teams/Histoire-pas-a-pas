@@ -12,7 +12,7 @@ A modern Discord bot built with TypeScript for scalable and maintainable bot dev
 ## Prerequisites
 - Node.js (version 18 or higher)
 - npm or yarn
-- Discord Bot Token (mode `token`) ou clé API Token Vault (mode `vault`)
+- Un token Discord, ou un accès [Token Vault](https://github.com/RedSavant/TokenVault)
 - Redis
 
 ## Installation
@@ -25,81 +25,68 @@ npm install
 
 ## Configuration
 
-Le bot fonctionne dans l'un des deux modes suivants, choisi par `BOT_MODE` :
+Le bot est un bot discord.js classique : Gateway temps réel, slash commands `/story-setup`, `/story-end`, `/story-reset`, `/story-disable` (administrateurs) et `/story-status`. Seule la façon de se connecter à Discord change.
 
-| Mode | Valeur | Secret détenu par le bot | Réception des messages | Commandes |
-|---|---|---|---|---|
-| Token direct | `token` | Token Discord (`DISCORD_TOKEN`) | Gateway Discord (temps réel) | Slash commands `/story-*` |
-| Token Vault | `vault` | Clé API Token Vault uniquement | Polling REST via Token Vault | Commandes texte `!story-*` |
+Copiez `.env.example` en `.env`.
 
-Sans `BOT_MODE`, le mode `vault` est utilisé si `VAULT_API_KEY` est défini, sinon `token`.
-
-Copiez `.env.example` en `.env` puis renseignez les variables du mode choisi.
-
-### Mode `token`
+### Avec un token Discord
 
 ```env
-BOT_MODE=token
 DISCORD_TOKEN=your_bot_token_here
 REDIS_URL=redis://localhost:6379
 ```
 
-Fonctionnement identique à la version historique : Gateway, slash commands `/story-setup`, `/story-end`, `/story-reset`, `/story-disable` (administrateurs) et `/story-status`.
+### Avec Token Vault (recommandé)
 
-### Mode `vault`
-
-Le bot ne possède **aucun token Discord** : il passe par [Token Vault](https://github.com/RedSavant/TokenVault) avec une clé API `tvk_...`.
+Le bot ne détient **aucun token Discord**. discord.js parle à la façade Discord de [Token Vault](https://github.com/RedSavant/TokenVault), qui garde le token chiffré et relaie Gateway et REST en ne laissant passer que ce que la clé autorise.
 
 ```env
-BOT_MODE=vault
 TOKEN_VAULT_URL=https://vault.example.com
-VAULT_API_KEY=tvk_...
 VAULT_BOT_ID=histoire
-STORY_CHANNEL_IDS=123456789012345678,223456789012345678
-STORY_ADMIN_IDS=234567890123456789
-VAULT_POLL_INTERVAL_MS=2000
+VAULT_ENROLL=tve_...
 REDIS_URL=redis://localhost:6379
 ```
 
-| Variable | Description |
+Au premier démarrage, le bot génère une clé Ed25519, s'inscrit avec le code `VAULT_ENROLL` (à usage unique) et enregistre sa clé dans `VAULT_DEVICE_FILE` (défaut `.token-vault/device.json`). Ensuite le code n'est plus nécessaire : le bot ouvre des sessions de 5 minutes renouvelées automatiquement et signe chaque requête. Si la clé est copiée et utilisée ailleurs, Token Vault coupe la session concurrente, alerte et gèle l'appareil.
+
+| Variable | Rôle |
 |---|---|
-| `TOKEN_VAULT_URL` | URL de l'API client Token Vault (HTTPS obligatoire hors `localhost`) |
-| `VAULT_API_KEY` | Clé API Token Vault |
+| `TOKEN_VAULT_URL` | URL de Token Vault (HTTPS obligatoire hors `localhost`) ; si elle est définie, `DISCORD_TOKEN` est ignoré |
 | `VAULT_BOT_ID` | Identifiant du bot dans Token Vault |
-| `STORY_CHANNEL_IDS` | Salons surveillés, séparés par des virgules |
-| `STORY_ADMIN_IDS` | IDs des utilisateurs autorisés à utiliser les commandes d'administration |
-| `VAULT_POLL_INTERVAL_MS` | Intervalle de polling (défaut `2000`, minimum `500`) |
-| `TOKEN_VAULT_ALLOW_INSECURE_HTTP` | `true` pour autoriser HTTP vers un vault sur un réseau privé de confiance |
+| `VAULT_ENROLL` | Code d'inscription `tve_...` (premier démarrage seulement) |
+| `VAULT_DEVICE_FILE` | Fichier de la clé de l'appareil, à placer sur un volume persistant |
+| `VAULT_API_KEY` | Alternative sans appareil : clé API `tvk_...` (moins protégée) |
+| `TOKEN_VAULT_ALLOW_INSECURE_HTTP` | `true` pour autoriser HTTP vers un vault sur un réseau privé de confiance (par exemple `http://api:8080`) |
 
-Commandes, à taper dans un salon surveillé :
-
-| Commande | Accès |
-|---|---|
-| `!story-setup` ou `!story-setup #salon` | Admins |
-| `!story-end` | Admins |
-| `!story-reset` | Admins |
-| `!story-disable` | Admins |
-| `!story-status` | Tout le monde |
-
-Côté Token Vault, enregistrez le bot puis créez une clé limitée à ses salons :
+Côté Token Vault :
 
 ```bash
 curl -X POST $U/bots -H "$A" -H "$J" -d '{"id":"histoire","name":"Histoire pas à pas","token":"<token>"}'
+curl -X PATCH $U/bots/histoire -H "$A" -H "$J" -d '{"gateway_enabled":true,"gateway_intents":33281}'
 curl -X POST $U/keys -H "$A" -H "$J" -d '{
   "name": "histoire-pas-a-pas",
-  "rate_limit_per_minute": 300,
+  "auth_mode": "device",
   "grants": [{
     "bot": "histoire",
-    "permissions": ["messages:send", "messages:read", "messages:manage", "messages:react", "channels:read"],
+    "permissions": ["gateway:connect", "interactions:respond", "commands:manage", "messages:read", "messages:send", "messages:manage", "messages:react", "channels:read"],
     "guild_ids": ["<guild_id>"],
-    "channel_ids": ["<story_channel_id>"]
+    "constraints": { "allowed_emojis": ["✅"] }
   }]
 }'
 ```
 
-- Chaque salon surveillé coûte une requête par intervalle de polling (30/min à 2 s) : ajustez `rate_limit_per_minute` au nombre de salons.
-- L'intent privilégié **Message Content** doit être activé pour l'application Discord, sinon le contenu des messages lus par REST est vide.
-- Le dernier message traité par salon est conservé dans Redis : les messages antérieurs au premier démarrage sont ignorés et aucun message n'est traité deux fois après un redémarrage.
+La réponse contient `enrollment_code` : c'est la valeur de `VAULT_ENROLL`. Les slash commands sont enregistrées par guilde, ce qui ne demande pas l'accès à toutes les guildes du bot. L'intent privilégié **Message Content** doit être activé pour l'application Discord.
+
+### Docker
+
+```bash
+docker run -d --name histoire --network token-vault-bots \
+  -e TOKEN_VAULT_URL=http://api:8080 -e TOKEN_VAULT_ALLOW_INSECURE_HTTP=true \
+  -e VAULT_BOT_ID=histoire -e VAULT_ENROLL=tve_... -e REDIS_URL=redis://redis:6379 \
+  -v histoire-vault:/app/.token-vault histoire
+```
+
+Le volume `histoire-vault` conserve la clé de l'appareil entre les redéploiements.
 
 ### SDK Token Vault
 
